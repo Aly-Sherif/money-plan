@@ -277,6 +277,36 @@ hr.sep{border:0;border-top:1px solid var(--border);margin:6px 0}
 @media(min-width:960px){.toast{bottom:32px}}
 .banner{margin:0 0 14px}
 
+/* PIN lock */
+.lock{position:fixed;inset:0;z-index:100;background:var(--bg);display:flex;align-items:center;justify-content:center;padding:calc(20px + var(--safe-t)) 20px calc(20px + var(--safe-b));overflow:auto}
+body.locked .app,body.locked .backdrop,body.locked .sheet,body.locked .toast{display:none!important}
+.lock-inner{width:100%;max-width:340px;display:flex;flex-direction:column;align-items:center;text-align:center;gap:6px;margin:auto}
+.lock-logo{width:60px;height:60px;border-radius:18px;background:var(--primary);color:#fff;display:grid;place-items:center;box-shadow:0 12px 30px color-mix(in srgb,var(--primary) 40%,transparent);margin-bottom:10px}
+.lock-logo.warn{background:var(--warn);box-shadow:none}
+.lock h1{font-size:22px;margin:0;font-weight:750;letter-spacing:-.01em}
+.lock-inner .btn{margin-top:6px}
+.pin-prompt{margin:0;color:var(--muted);font-size:14.5px;text-align:center}
+.pin-dots{display:flex;gap:14px;justify-content:center;margin:18px 0 4px;min-height:16px}
+.pin-dots i{width:14px;height:14px;border-radius:50%;border:2px solid var(--muted);transition:background .12s,border-color .12s,transform .12s}
+.pin-dots i.on{background:var(--primary);border-color:var(--primary);transform:scale(1.1)}
+.pin-dots.shake{animation:shake .4s}
+@keyframes shake{0%,100%{transform:none}20%,60%{transform:translateX(-9px)}40%,80%{transform:translateX(9px)}}
+.pin-msg{min-height:20px;margin:4px 0 12px;font-size:13.5px;color:var(--muted);text-align:center}
+.pin-msg.err{color:var(--danger);font-weight:600}
+.keypad{display:grid;grid-template-columns:repeat(3,72px);gap:14px 24px;justify-content:center}
+.key{width:72px;height:72px;border-radius:50%;border:1px solid var(--border);background:var(--surface);font-size:28px;font-weight:550;display:grid;place-items:center;padding:0;touch-action:manipulation;user-select:none;-webkit-user-select:none;transition:background .1s,transform .08s;font-variant-numeric:tabular-nums}
+.key:active{background:var(--primary-soft);transform:scale(.94)}
+.keypad .key.key-text{font-size:13.5px;font-weight:650;color:var(--primary);border-color:transparent;background:none;white-space:nowrap}
+.keypad .key.key-icon{border-color:transparent;background:none}
+.keypad.disabled .key:not(.key-text){opacity:.4;pointer-events:none}
+.keypad.busy .key{pointer-events:none}
+.pin-sheet{align-items:center}
+.pin-sheet .sheet-head{align-self:stretch}
+.pin-sheet .help-text{text-align:center;max-width:320px}
+.sheet .keypad{grid-template-columns:repeat(3,64px);gap:12px 22px}
+.sheet .key{width:64px;height:64px;font-size:25px}
+@media(max-height:640px){.keypad{gap:10px 20px}.key{width:62px!important;height:62px!important;font-size:24px}.lock-logo{display:none}.pin-dots{margin-top:10px}}
+
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media print{.tabbar,.fab,.sidebar,.topbar .icon-btn{display:none!important}.view{display:block!important}.card{box-shadow:none}}
 </style>
@@ -300,6 +330,7 @@ hr.sep{border:0;border-top:1px solid var(--border);margin:6px 0}
         <div class="sub" id="page-sub"></div>
       </div>
       <div class="spacer"></div>
+      <button class="icon-btn hidden" data-action="lock-now" aria-label="Lock now" id="lock-btn"><span data-icon="lock"></span></button>
       <button class="icon-btn" data-action="theme" aria-label="Switch light or dark mode" id="theme-btn"></button>
       <button class="icon-btn phone-only" data-nav="settings" aria-label="Settings"><span data-icon="settings"></span></button>
     </header>
@@ -328,6 +359,16 @@ hr.sep{border:0;border-top:1px solid var(--border);margin:6px 0}
 <div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <input type="file" id="import-file" accept="application/json,.json" class="hidden">
+<div class="lock hidden" id="lock" role="dialog" aria-modal="true" aria-labelledby="lock-title">
+  <div class="lock-inner" id="lock-main"></div>
+  <div class="lock-inner hidden" id="lock-forgot">
+    <span class="lock-logo warn" data-icon="alert" data-size="28"></span>
+    <h1>Forgot your PIN?</h1>
+    <p class="pin-prompt">Your data on this device is scrambled with your PIN, so it can't be opened without it. You can erase it here, then restore your last backup file in Settings.</p>
+    <button type="button" class="btn btn-danger btn-block" data-action="lock-erase">Erase the data on this device</button>
+    <button type="button" class="btn btn-ghost btn-block" data-action="lock-back">Back</button>
+  </div>
+</div>
 
 <script>
 'use strict';
@@ -370,7 +411,9 @@ const ICONS = {
   alert: '<path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   search: '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/>',
-  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>'
+  spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.5 2.5M15.5 15.5 18 18M6 18l2.5-2.5M15.5 8.5 18 6"/>',
+  lock: '<rect x="4.5" y="10.5" width="15" height="10.5" rx="2.5"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/>',
+  backspace: '<path d="M21 5H9l-6 7 6 7h12a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1z"/><path d="M17 9l-6 6M11 9l6 6"/>'
 };
 function icon(name, size = 20) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
@@ -492,16 +535,248 @@ function load() {
   return migrate(null);
 }
 let persistAsked = false;
+// Ask the browser to treat this data as permanent, so it isn't cleared to free up space.
+function askPersist() {
+  if (persistAsked || !navigator.storage || !navigator.storage.persist) return;
+  persistAsked = true;
+  navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
+}
 function save() {
+  if (lockRec) { if (cryptoKey) sealAndWrite(); return; } // with the PIN lock on, never write plain data
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); storageOK = true; }
   catch (e) { storageOK = false; }
-  // Ask the browser to treat this data as permanent, so it isn't cleared to free up space.
-  if (!persistAsked && storageOK && navigator.storage && navigator.storage.persist) {
-    persistAsked = true;
-    navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
+  if (storageOK) askPersist();
+}
+
+/* ============================== PIN lock ============================== */
+// With the lock on, the data is stored only encrypted (AES-GCM, key derived from the PIN with PBKDF2).
+// The PIN itself is never stored; a wrong PIN simply fails to decrypt.
+const LOCK_KEY = STORE_KEY + '-locked', TRIES_KEY = STORE_KEY + '-tries';
+const PIN_ITER = 600000, IDLE_MS = 5 * 60 * 1000;
+const cryptoOK = !!(window.isSecureContext && window.crypto && crypto.subtle);
+const AAD = new TextEncoder().encode(STORE_KEY);
+let lockRec = readLockRec(), cryptoKey = null, keyGen = 0, sealSeq = 0;
+let activePad = null, lockoutTimer = null, hiddenAt = 0, lastActive = Date.now(), suspendLockUntil = 0;
+function readLockRec() {
+  try { const r = JSON.parse(localStorage.getItem(LOCK_KEY) || 'null'); return r && r.v === 1 && r.salt && r.iv && r.data ? r : null; }
+  catch (_) { return null; }
+}
+const isLocked = () => !!lockRec && !cryptoKey;
+function toB64(buf) { const u = new Uint8Array(buf); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); }
+function fromB64(str) { const s = atob(str), u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return u; }
+async function deriveKey(pin, salt, iter) {
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pin), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: iter, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function encryptJSON(key, json) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: AAD }, key, new TextEncoder().encode(json));
+  return { iv: toB64(iv), data: toB64(ct) };
+}
+async function decryptJSON(key, iv, data) {
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(iv), additionalData: AAD }, key, fromB64(data));
+  return new TextDecoder().decode(pt);
+}
+async function tryPin(pin) {
+  const rec = lockRec;
+  const key = await deriveKey(pin, fromB64(rec.salt), rec.iter || PIN_ITER);
+  return { key, json: await decryptJSON(key, rec.iv, rec.data) };
+}
+function sealAndWrite() {
+  const my = ++sealSeq, gen = keyGen, key = cryptoKey, json = JSON.stringify(state), theme = S().theme;
+  encryptJSON(key, json).then(sealed => {
+    if (my !== sealSeq || gen !== keyGen || !lockRec) return; // a newer save, or the PIN changed meanwhile
+    const rec = Object.assign({}, lockRec, sealed, { theme });
+    localStorage.setItem(LOCK_KEY, JSON.stringify(rec));
+    localStorage.removeItem(STORE_KEY);
+    lockRec = rec; storageOK = true; askPersist();
+  }).catch(() => { storageOK = false; renderBanner(); });
+}
+async function enableLock(pin) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const key = await deriveKey(pin, salt, PIN_ITER);
+  const sealed = await encryptJSON(key, JSON.stringify(state));
+  await decryptJSON(key, sealed.iv, sealed.data); // round-trip check before the plain copy is removed
+  const rec = Object.assign({ v: 1, iter: PIN_ITER, salt: toB64(salt), len: pin.length, after: lockRec ? (lockRec.after ?? 60) : 60, theme: S().theme }, sealed);
+  localStorage.setItem(LOCK_KEY, JSON.stringify(rec));
+  localStorage.removeItem(STORE_KEY);
+  lockRec = rec; cryptoKey = key; keyGen++; sealSeq++;
+  clearTries(); askPersist();
+}
+async function disableLock() {
+  localStorage.setItem(STORE_KEY, JSON.stringify(state));
+  localStorage.removeItem(LOCK_KEY);
+  lockRec = null; cryptoKey = null; keyGen++; sealSeq++;
+}
+function getTries() { try { return JSON.parse(localStorage.getItem(TRIES_KEY)) || { n: 0, until: 0 }; } catch (_) { return { n: 0, until: 0 }; } }
+function failTry() {
+  const t = getTries(); t.n++;
+  if (t.n >= 5) t.until = Date.now() + Math.min(15 * 60, 30 * 2 ** (t.n - 5)) * 1000; // 30 s, 1 min, 2 min … up to 15 min
+  try { localStorage.setItem(TRIES_KEY, JSON.stringify(t)); } catch (_) {}
+  return t;
+}
+function clearTries() { try { localStorage.removeItem(TRIES_KEY); } catch (_) {} }
+const waitLeft = () => Math.max(0, (getTries().until || 0) - Date.now());
+const weakPin = p => /^(\d)\1+$/.test(p) || '01234567890'.includes(p) || '09876543210'.includes(p);
+function wrongPinMsg() {
+  const left = 5 - getTries().n;
+  return left > 0 && left <= 2 ? `Wrong PIN. ${left} more ${left === 1 ? 'try' : 'tries'} before a short wait.` : 'Wrong PIN.';
+}
+
+/* keypad */
+function pinPadHTML(p) {
+  const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9'].map(n => `<button type="button" class="key" data-pin-key="${n}">${n}</button>`).join('');
+  return `<div class="pin-dots" id="${p}-dots" role="img"></div><p class="pin-msg" id="${p}-msg" role="alert"></p>
+    <div class="keypad" id="${p}-pad">${keys}<button type="button" class="key key-text" data-pin-key="extra" id="${p}-extra"></button><button type="button" class="key" data-pin-key="0">0</button><button type="button" class="key key-icon" data-pin-key="back" aria-label="Delete last digit">${icon('backspace', 26)}</button></div>`;
+}
+function startPad(prefix, opts) {
+  activePad = { prefix, len: opts.len, value: '', busy: false, disabled: false, extra: opts.extra || null, onComplete: opts.onComplete };
+  renderPad(activePad);
+  return activePad;
+}
+function renderPad(pad) {
+  const dots = $('#' + pad.prefix + '-dots'); if (!dots) return;
+  dots.innerHTML = Array.from({ length: pad.len }, (_, i) => `<i class="${i < pad.value.length ? 'on' : ''}"></i>`).join('');
+  dots.setAttribute('aria-label', `${pad.value.length} of ${pad.len} digits entered`);
+  const ex = $('#' + pad.prefix + '-extra');
+  ex.textContent = pad.extra ? pad.extra.label : '';
+  ex.style.visibility = pad.extra ? '' : 'hidden';
+  const kp = $('#' + pad.prefix + '-pad');
+  kp.classList.toggle('disabled', pad.disabled);
+  kp.classList.toggle('busy', pad.busy);
+}
+function padMsg(pad, text, err) {
+  const m = pad && $('#' + pad.prefix + '-msg'); if (!m) return;
+  m.textContent = text || ''; m.classList.toggle('err', !!err);
+}
+function padFail(pad, msg) {
+  pad.value = ''; pad.busy = false; renderPad(pad); padMsg(pad, msg, true);
+  const d = $('#' + pad.prefix + '-dots');
+  if (d) { d.classList.remove('shake'); void d.offsetWidth; d.classList.add('shake'); }
+  navigator.vibrate?.([30, 40, 30]);
+}
+function padPress(k) {
+  const pad = activePad; if (!pad || pad.busy) return;
+  if (k === 'extra') { pad.extra?.fn(); return; }
+  if (pad.disabled) return;
+  if (k === 'back') { pad.value = pad.value.slice(0, -1); padMsg(pad, ''); renderPad(pad); return; }
+  if (pad.value.length >= pad.len) return;
+  pad.value += k; padMsg(pad, ''); renderPad(pad);
+  if (pad.value.length === pad.len) {
+    const v = pad.value; pad.busy = true; renderPad(pad);
+    setTimeout(() => pad.onComplete(v, pad), 140); // let the last dot fill first
   }
 }
-let state = load();
+function applyLockout(pad) {
+  clearInterval(lockoutTimer);
+  const tick = () => {
+    const ms = waitLeft();
+    if (ms <= 0) { clearInterval(lockoutTimer); if (pad.disabled) { pad.disabled = false; renderPad(pad); padMsg(pad, ''); } return; }
+    const s = Math.ceil(ms / 1000);
+    pad.disabled = true; pad.value = ''; pad.busy = false; renderPad(pad);
+    padMsg(pad, `Too many wrong tries. Try again in ${Math.floor(s / 60)}:${pad2(s % 60)}.`, true);
+  };
+  tick();
+  if (waitLeft() > 0) lockoutTimer = setInterval(tick, 1000);
+}
+
+/* lock screen */
+function showLock() {
+  applyTheme(lockRec.theme || 'auto');
+  document.body.classList.add('locked');
+  $('#lock').classList.remove('hidden');
+  $('#lock-forgot').classList.add('hidden');
+  const main = $('#lock-main'); main.classList.remove('hidden');
+  main.innerHTML = `<span class="lock-logo">${icon('lock', 28)}</span><h1 id="lock-title">Money Plan</h1>
+    <p class="pin-prompt">${cryptoOK ? 'Enter your PIN' : "This browser can't open locked data. Open Money Plan in Chrome or Safari."}</p>${pinPadHTML('lock')}`;
+  const pad = startPad('lock', { len: lockRec.len || 6, extra: { label: 'Forgot?', fn: () => { main.classList.add('hidden'); $('#lock-forgot').classList.remove('hidden'); } }, onComplete: unlockWith });
+  if (!cryptoOK) { pad.disabled = true; renderPad(pad); return; }
+  applyLockout(pad);
+}
+function hideLock() {
+  $('#lock').classList.add('hidden');
+  document.body.classList.remove('locked');
+  if (activePad?.prefix === 'lock') activePad = null;
+  clearInterval(lockoutTimer);
+}
+async function unlockWith(pin, pad) {
+  if (waitLeft() > 0) { applyLockout(pad); return; }
+  padMsg(pad, 'Checking…');
+  let res;
+  try { res = await tryPin(pin); }
+  catch (_) { failTry(); padFail(pad, wrongPinMsg()); applyLockout(pad); return; }
+  let data;
+  try { data = JSON.parse(res.json); } catch (_) { padFail(pad, "Your data couldn't be read."); return; }
+  clearTries();
+  cryptoKey = res.key; state = migrate(data); lastActive = Date.now();
+  hideLock(); applyTheme(); renderAll(); show(location.hash.slice(1) || 'home');
+}
+function lockApp() {
+  if (!lockRec) return;
+  closeSheet(); $('#toast').classList.remove('show');
+  cryptoKey = null;
+  // Drop everything decrypted from memory and the page.
+  state = migrate(null); calc = compute();
+  ui.whatIf = null; ui._planChartCfg = null; ui.logSearch = '';
+  $$('.view').forEach(v => { v.innerHTML = ''; });
+  $('#page-sub').textContent = '';
+  showLock();
+}
+function eraseAll() {
+  try { [LOCK_KEY, STORE_KEY, TRIES_KEY].forEach(k => localStorage.removeItem(k)); } catch (_) {}
+  lockRec = null; cryptoKey = null; keyGen++; sealSeq++;
+  state = migrate(null); ui.whatIf = null; ui.logMonth = null;
+  hideLock(); applyTheme(); renderAll();
+  history.replaceState(null, '', '#settings'); show('settings');
+  toast('Erased. Use Restore backup to bring your data back.');
+}
+
+/* PIN settings: turn on, change, turn off */
+function openPinSetup(mode) {
+  const titles = { on: 'Turn on PIN lock', change: 'Change PIN', off: 'Turn off PIN lock' };
+  const flow = { mode, steps: { on: ['new', 'confirm'], change: ['current', 'new', 'confirm'], off: ['current'] }[mode], i: 0, len: 6, first: '' };
+  openSheet(`<div class="form pin-sheet">
+    <div class="sheet-head"><h2 id="sheet-title">${titles[mode]}</h2><button type="button" class="icon-btn" data-action="close-sheet" aria-label="Close">${icon('close')}</button></div>
+    <p class="pin-prompt" id="sp-prompt"></p>${pinPadHTML('sp')}<p class="help-text" id="sp-help"></p></div>`);
+  pinStep(flow);
+}
+function pinStep(flow, errMsg) {
+  const step = flow.steps[flow.i];
+  $('#sp-prompt').textContent = { current: 'Enter your current PIN', new: `Choose a ${flow.len}-digit PIN`, confirm: 'Enter the new PIN again' }[step];
+  $('#sp-help').textContent = step === 'new' ? "If you forget it, the data on this device can't be opened, so keep a recent backup." : '';
+  const len = step === 'current' ? (lockRec.len || 6) : step === 'confirm' ? flow.first.length : flow.len;
+  const extra = step === 'new' ? { label: flow.len === 6 ? '4 digits' : '6 digits', fn: () => { flow.len = flow.len === 6 ? 4 : 6; pinStep(flow); } } : null;
+  const pad = startPad('sp', { len, extra, onComplete: (v, p) => pinStepDone(flow, step, v, p) });
+  if (errMsg) padFail(pad, errMsg);
+  if (step === 'current') applyLockout(pad);
+}
+async function pinStepDone(flow, step, v, pad) {
+  if (step === 'current') {
+    if (waitLeft() > 0) { applyLockout(pad); return; }
+    padMsg(pad, 'Checking…');
+    try { await tryPin(v); clearTries(); }
+    catch (_) { failTry(); if (activePad === pad) { padFail(pad, wrongPinMsg()); applyLockout(pad); } return; }
+    if (activePad !== pad) return; // sheet was closed meanwhile
+    if (flow.mode === 'off') { finishPin(flow, null, pad); return; }
+    flow.i++; pinStep(flow); return;
+  }
+  if (step === 'new') {
+    if (weakPin(v)) { padFail(pad, 'Too easy to guess. Pick another.'); return; }
+    flow.first = v; flow.i++; pinStep(flow); return;
+  }
+  if (v !== flow.first) { flow.first = ''; flow.i--; pinStep(flow, "The PINs didn't match. Choose again."); return; }
+  finishPin(flow, v, pad);
+}
+async function finishPin(flow, pin, pad) {
+  padMsg(pad, 'Saving…');
+  try { if (flow.mode === 'off') await disableLock(); else await enableLock(pin); }
+  catch (_) { padFail(pad, "Couldn't save. Try again."); return; }
+  closeSheet(); renderSettings(); updateHeader();
+  toast({ on: 'PIN lock is on', change: 'PIN changed', off: 'PIN lock is off' }[flow.mode]);
+}
+
+let state = lockRec ? migrate(null) : load();
+if (lockRec) { try { localStorage.removeItem(STORE_KEY); } catch (_) {} } // never keep a plain copy next to the locked one
 const S = () => state.settings;
 
 /* ============================== engine ============================== */
@@ -1159,8 +1434,24 @@ function renderSettings() {
         </div>
         <div class="field"><div class="label">Appearance</div><div class="seg" role="group" aria-label="Appearance">${['auto', 'light', 'dark'].map(t => `<button data-action="set-theme" data-v="${t}" aria-pressed="${s.theme === t}">${t === 'auto' ? 'Auto' : t === 'light' ? 'Light' : 'Dark'}</button>`).join('')}</div></div>
       </div>
-      <div class="card form">
-        <div class="section-title"><h2>Backup</h2></div>
+      <div class="card form" id="set-lock">
+        <div class="section-title"><h2>PIN lock &amp; backup</h2></div>
+        <div class="label strong small">PIN lock</div>
+        ${!cryptoOK
+          ? `<p class="small muted" style="margin:0">PIN lock isn't available when the page is opened as a file in this browser. Use the online version, or open it in Chrome.</p>`
+          : lockRec
+            ? `<div><span class="pill ok">${icon('lock', 14)} On · ${lockRec.len || 6}-digit PIN</span></div>
+          <div class="field"><div class="label">Lock again after leaving the app</div><div class="seg" role="group" aria-label="Lock again after leaving the app">${[[0, 'Right away'], [60, '1 minute'], [300, '5 minutes']].map(([v, l]) => `<button data-action="lock-after" data-v="${v}" aria-pressed="${(lockRec.after ?? 60) === v}">${l}</button>`).join('')}</div></div>
+          <div class="quick">
+            <button class="btn btn-sm" data-action="lock-now">${icon('lock', 16)} Lock now</button>
+            <button class="btn btn-sm" data-action="pin-change">Change PIN</button>
+            <button class="btn btn-sm btn-danger" data-action="pin-off">Turn off</button>
+          </div>
+          <p class="help-text">It also locks after 5 minutes without a tap. If you forget the PIN, the data on this device can't be opened, so keep a recent backup. Backup files aren't locked; keep them private.</p>`
+            : `<p class="small muted" style="margin:0">Ask for a PIN whenever the app opens. Your data on this device is also scrambled with the PIN, so nobody can read it without it.</p>
+          <div class="quick"><button class="btn btn-sm btn-primary" data-action="pin-on">${icon('lock', 16)} Turn on PIN lock</button></div>`}
+        <hr class="sep">
+        <div class="label strong small">Backup</div>
         <p class="small muted" style="margin:0">Everything is stored only in this browser on this device. Save a backup file now and then, and use it to move your data to another phone or computer.</p>
         <div class="quick">
           <button class="btn btn-sm" data-action="export">${icon('download', 16)} Save backup</button>
@@ -1191,6 +1482,7 @@ function closeSheet() {
   $('#backdrop').classList.remove('open');
   document.body.style.overflow = '';
   sheetCtx = null;
+  if (activePad?.prefix === 'sp') { activePad = null; clearInterval(lockoutTimer); }
 }
 function bindHandleDrag(sh) {
   const h = $('.handle', sh); if (!h) return;
@@ -1287,8 +1579,7 @@ function toast(msg, undo) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), undo ? 5000 : 2400);
 }
-function applyTheme() {
-  const pref = S().theme;
+function applyTheme(pref = isLocked() ? (lockRec.theme || 'auto') : S().theme) {
   const dark = pref === 'dark' || (pref === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
   $('meta[name="theme-color"]').setAttribute('content', dark ? '#0a0f1e' : '#f4f6fb');
@@ -1305,6 +1596,7 @@ function updateHeader() {
   $('#page-title').textContent = VIEW_TITLES[ui.view];
   const sub = { home: `${mLabel(calc.live.cur, 'long')} · ${fmt(S().income)} EGP take-home`, plan: 'Card first, then savings', log: `${state.payments.length} logged`, goals: 'One savings pot, earliest goal first', settings: 'Your numbers and backups' }[ui.view];
   $('#page-sub').textContent = sub;
+  $('#lock-btn').classList.toggle('hidden', !lockRec);
   $$('.tabbar [data-nav], .sidebar [data-nav], .topbar [data-nav]').forEach(b => {
     if (b.dataset.nav === ui.view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
@@ -1313,6 +1605,7 @@ function drawCharts() {
   if (ui.view === 'plan' && ui._planChartCfg) drawLineChart('plan-chart', ui._planChartCfg[ui.planChart]);
 }
 function renderAll(opts = {}) {
+  if (isLocked()) return;
   calc = compute();
   renderHome(); renderPlan(); renderLog(); renderGoals();
   if (!opts.skipSettings) renderSettings(); else { const bt = $('#budget-total'); if (bt) bt.textContent = fmt(livingTotal(S())) + ' EGP'; }
@@ -1323,6 +1616,7 @@ function commit(opts) { save(); renderAll(opts); }
 function show(view, scrollTo) {
   if (!VIEW_TITLES[view]) view = 'home';
   ui.view = view;
+  if (isLocked()) return;
   $$('.view').forEach(v => v.classList.toggle('active', v.id === 'view-' + view));
   updateHeader();
   if (scrollTo) setTimeout(() => document.getElementById(scrollTo)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
@@ -1332,6 +1626,14 @@ function show(view, scrollTo) {
 function setPath(obj, path, val) { const parts = path.split('.'); let o = obj; for (let i = 0; i < parts.length - 1; i++) o = o[parts[i]]; o[parts[parts.length - 1]] = val; }
 
 document.addEventListener('click', e => {
+  const pk = e.target.closest('[data-pin-key]');
+  if (pk) { padPress(pk.dataset.pinKey); return; }
+  if (isLocked()) {
+    const la = e.target.closest('[data-action]')?.dataset.action;
+    if (la === 'lock-back') { $('#lock-forgot').classList.add('hidden'); $('#lock-main').classList.remove('hidden'); }
+    else if (la === 'lock-erase' && confirm("Erase all Money Plan data on this device? This can't be undone.")) eraseAll();
+    return;
+  }
   const nav = e.target.closest('[data-nav]');
   if (nav) { const v = nav.dataset.nav; if (location.hash !== '#' + v) history.pushState(null, '', '#' + v); show(v, nav.dataset.scroll); return; }
   const el = e.target.closest('[data-action]');
@@ -1393,7 +1695,12 @@ document.addEventListener('click', e => {
       renderAll(); toast('Backup saved');
       break;
     }
-    case 'import': $('#import-file').click(); break;
+    case 'import': suspendLockUntil = Date.now() + 10 * 60 * 1000; $('#import-file').click(); break; // the file picker hides the page; don't lock meanwhile
+    case 'pin-on': openPinSetup('on'); break;
+    case 'pin-change': openPinSetup('change'); break;
+    case 'pin-off': openPinSetup('off'); break;
+    case 'lock-now': lockApp(); break;
+    case 'lock-after': lockRec = Object.assign({}, lockRec, { after: +el.dataset.v }); save(); renderSettings(); break;
     case 'reset': {
       if (!confirm('This deletes every payment and setting on this device and goes back to the starting numbers. Save a backup first if you may need it. Continue?')) break;
       state = migrate(null); ui.whatIf = null; ui.logMonth = null; commit(); applyTheme(); toast('Started over');
@@ -1419,7 +1726,8 @@ document.addEventListener('change', e => {
   const t = e.target;
   if (t.dataset.wi && t.tagName === 'SELECT') { ui.whatIf[t.dataset.wi] = t.value; updateWhatIf(); return; }
   if (t.id === 'import-file') {
-    const f = t.files[0]; if (!f) return;
+    suspendLockUntil = 0;
+    const f = t.files[0]; if (!f || isLocked()) { t.value = ''; return; }
     const r = new FileReader();
     r.onload = () => {
       try {
@@ -1456,16 +1764,45 @@ document.addEventListener('submit', e => {
   else if (e.target.id === 'anchor-form') submitAnchor(e);
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#sheet').classList.contains('open')) closeSheet(); });
+// Typing on a keyboard works on the keypad too (Western and Arabic-Indic digits).
+document.addEventListener('keydown', e => {
+  if (!activePad || e.ctrlKey || e.metaKey || e.altKey) return;
+  const onLock = activePad.prefix === 'lock' && !$('#lock').classList.contains('hidden');
+  const onSheet = activePad.prefix === 'sp' && $('#sheet').classList.contains('open');
+  if (!onLock && !onSheet) return;
+  const ar = '٠١٢٣٤٥٦٧٨٩'.indexOf(e.key), fa = '۰۱۲۳۴۵۶۷۸۹'.indexOf(e.key);
+  const d = /^[0-9]$/.test(e.key) ? e.key : ar >= 0 ? String(ar) : fa >= 0 ? String(fa) : null;
+  if (d) { e.preventDefault(); padPress(d); }
+  else if (e.key === 'Backspace') { e.preventDefault(); padPress('back'); }
+});
+// Auto-lock: after leaving the app for the chosen time, and after 5 minutes without a tap.
+document.addEventListener('visibilitychange', () => {
+  if (!lockRec || !cryptoKey || Date.now() < suspendLockUntil) return;
+  const after = (lockRec.after ?? 60) * 1000;
+  if (document.hidden) { hiddenAt = Date.now(); if (after === 0) lockApp(); }
+  else if (hiddenAt && Date.now() - hiddenAt >= after) lockApp();
+});
+['pointerdown', 'keydown'].forEach(ev => document.addEventListener(ev, () => { lastActive = Date.now(); }, { capture: true, passive: true }));
+setInterval(() => { if (lockRec && cryptoKey && !document.hidden && Date.now() >= suspendLockUntil && Date.now() - lastActive > IDLE_MS) lockApp(); }, 15000);
+$('#import-file').addEventListener('cancel', () => { suspendLockUntil = 0; });
 window.addEventListener('popstate', () => show(location.hash.slice(1) || 'home'));
 window.addEventListener('hashchange', () => show(location.hash.slice(1) || 'home'));
 let rzT; window.addEventListener('resize', () => { clearTimeout(rzT); rzT = setTimeout(drawCharts, 120); });
-window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if (S().theme === 'auto') { applyTheme(); drawCharts(); } });
-window.addEventListener('storage', e => { if (e.key === STORE_KEY) { state = load(); renderAll(); } });
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', () => { if ((isLocked() ? lockRec.theme || 'auto' : S().theme) === 'auto') { applyTheme(); drawCharts(); } });
+window.addEventListener('storage', e => {
+  if (e.key === STORE_KEY && !lockRec) { state = load(); renderAll(); return; }
+  if (e.key !== LOCK_KEY) return;
+  // The lock was changed in another tab of this app.
+  const rec = readLockRec(), had = lockRec;
+  if (!rec) { if (had) { lockRec = null; cryptoKey = null; keyGen++; state = load(); hideLock(); applyTheme(); renderAll(); show(ui.view); } return; }
+  lockRec = rec;
+  if (cryptoKey && had && rec.salt === had.salt) decryptJSON(cryptoKey, rec.iv, rec.data).then(j => { state = migrate(JSON.parse(j)); renderAll(); }).catch(lockApp);
+  else lockApp();
+});
 
 hydrateIcons();
-applyTheme();
-renderAll();
-show(location.hash.slice(1) || 'home');
+if (lockRec) showLock();
+else { applyTheme(); renderAll(); show(location.hash.slice(1) || 'home'); }
 if (PROFILE.pwa && 'serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
