@@ -491,9 +491,15 @@ function load() {
   } catch (e) { storageOK = false; }
   return migrate(null);
 }
+let persistAsked = false;
 function save() {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(state)); storageOK = true; }
   catch (e) { storageOK = false; }
+  // Ask the browser to treat this data as permanent, so it isn't cleared to free up space.
+  if (!persistAsked && storageOK && navigator.storage && navigator.storage.persist) {
+    persistAsked = true;
+    navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {});
+  }
 }
 let state = load();
 const S = () => state.settings;
